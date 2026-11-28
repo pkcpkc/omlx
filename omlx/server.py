@@ -226,6 +226,7 @@ from .engine.vlm import MINIMAX_M3_MODEL_TYPES
 from .engine.embedding import EmbeddingEngine
 from .engine.reranker import RerankerEngine
 from .engine.decision import DecisionEngine
+from .engine.sidecar import SidecarEngine
 from .engine_pool import (
     CLAUDE_DESKTOP_TIER_FAMILY,
     EnginePool,
@@ -281,6 +282,7 @@ class EngineType(Enum):
     EMBEDDING = "embedding"
     RERANKER = "reranker"
     DECISION = "decision"
+    SIDECAR = "sidecar"
 
 
 @dataclass
@@ -849,6 +851,11 @@ try:
     del _
 except ImportError:
     pass
+
+# Include sidecar routes (models served by a server process of their own)
+from .api.sidecar_routes import router as sidecar_router
+
+app.include_router(sidecar_router, dependencies=[Depends(verify_inference_api_key)])
 
 # Include admin routes
 from .admin.auth import _RedirectToLogin, require_admin, set_web_ui_enabled
@@ -1620,6 +1627,11 @@ async def get_engine(
                     status_code=400,
                     detail=f"Model '{model_id}' is not a reranker model. "
                     f"Use a SequenceClassification model for reranking.",
+                )
+        elif engine_type == EngineType.SIDECAR:
+            if not isinstance(engine, SidecarEngine):
+                raise HTTPException(
+                    status_code=400, detail=f"Model '{model_id}' is not a sidecar."
                 )
         elif engine_type == EngineType.DECISION:
             if not isinstance(engine, DecisionEngine):
