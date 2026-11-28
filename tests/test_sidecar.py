@@ -177,14 +177,16 @@ class TestEngine:
         folder = _write_sidecar(tmp_path, "video")
         engine = SidecarEngine("video", read_sidecar_manifest(folder), tmp_path)
         await engine.start()
-        worker = (await engine.forward("POST", "/v1/spawn")).json()["pid"]
-        assert worker in engine._tree_pids()
+        worker = psutil.Process(
+            (await engine.forward("POST", "/v1/spawn")).json()["pid"]
+        )
+        assert worker.pid in engine._tree_pids()
 
         await engine.stop()
 
-        assert not psutil.pid_exists(worker) or (
-            psutil.Process(worker).status() == psutil.STATUS_ZOMBIE
-        )
+        # The group counts as gone while the worker is still exiting.
+        _, alive = psutil.wait_procs([worker], timeout=5)
+        assert alive == []
 
     async def test_server_that_exits_fails_to_start(self, tmp_path):
         folder = tmp_path / "bad"
