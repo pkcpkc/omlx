@@ -1,0 +1,75 @@
+name: Sync sidecars with upstream
+
+# Rebases the sidecars branch onto jundot/omlx main every week, regenerates the
+# Homebrew formula, runs the tests the sidecar seams touch, and pushes the result.
+# A failed rebase or failing tests push nothing and open an issue instead.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  sync:
+    if: github.repository == 'pkcpkc/omlx'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: sidecars
+          fetch-depth: 0
+
+      - name: Rebase onto upstream main
+        id: rebase
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/jundot/omlx.git
+          git fetch upstream main
+          echo "before=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "upstream=$(git rev-parse upstream/main)" >> "$GITHUB_OUTPUT"
+          git rebase upstream/main
+
+      - name: Regenerate the formula
+        run: |
+          python3 scripts/sidecar_formula.py
+          if ! git diff --quiet Formula/omlx-sidecars.rb; then
+            git commit -m "build(formula): regenerate omlx-sidecars from upstream" Formula/omlx-sidecars.rb
+          fi
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . "pytest<9.2" pytest-asyncio pytest-xdist
+
+      - name: Test the sidecar seams
+        run: >-
+          python -m pytest -n 3 --dist loadgroup
+          tests/test_sidecar.py tests/test_engine_pool.py
+          tests/test_model_discovery.py tests/test_splash_engine.py
+
+      - name: Push
+        run: git push --force-with-lease=sidecars:${{ steps.rebase.outputs.before }} origin HEAD:sidecars
+
+      - name: Report a failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git rebase --abort 2>/dev/null || true
+          gh issue create \
+            --title "Sync with upstream failed ($(date -u +%Y-%m-%d))" \
+            --body "Rebasing \`sidecars\` onto upstream \`${{ steps.rebase.outputs.upstream }}\` failed. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
