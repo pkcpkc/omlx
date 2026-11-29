@@ -1,0 +1,7 @@
+torch>=2.5.1
+torchvision
+torchaudio
+# MMAudio (video-to-audio, Synchformer + BigVGAN 44.1 kHz); no PyPI release, pinned to a tested commit
+mmaudio @ git+https://github.com/hkchengrex/MMAudio.git@974010a026c731054592d8f777218bd9d85a6c24
+fastapi>=0.115
+uvicorn>=0.32

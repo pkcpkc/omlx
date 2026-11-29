@@ -13,6 +13,7 @@ Supports:
 - Audio STT models: Use STTEngine for speech-to-text (Whisper, Qwen3-ASR, ...)
 - Audio TTS models: Use TTSEngine for text-to-speech (Qwen3-TTS, Kokoro, ...)
 - Decision models: Use DecisionEngine for /v1/systemone (Clef, OpenJev, d3, d1)
+- Plugin models (image, video, audio): served by a plugin's worker (omlx/plugins)
 """
 
 import contextlib
@@ -27,14 +28,15 @@ from typing import Literal
 from transformers.utils.chat_template_utils import render_jinja_template
 
 from . import gguf
+from . import plugins
 
 logger = logging.getLogger(__name__)
 
 ModelType = Literal[
-    "llm", "vlm", "embedding", "reranker", "audio_stt", "audio_tts", "audio_sts", "decision"
+    "llm", "vlm", "embedding", "reranker", "audio_stt", "audio_tts", "audio_sts", "decision", *plugins.MODEL_TYPES
 ]
 EngineType = Literal[
-    "batched", "vlm", "embedding", "reranker", "audio_stt", "audio_tts", "audio_sts", "decision"
+    "batched", "vlm", "embedding", "reranker", "audio_stt", "audio_tts", "audio_sts", "decision", "plugin"
 ]
 DecisionKind = Literal["clef", "openjev", "d3", "d1"]
 
@@ -1957,6 +1959,35 @@ def _register_gguf_folder(
     return True
 
 
+def _register_plugin_folder(models: dict[str, DiscoveredModel], folder: Path) -> bool:
+    """Register the plugin model in ``folder``; False if no plugin serves it."""
+    try:
+        found = plugins.detect(folder)
+    except ValueError as e:
+        logger.warning(f"Skipping plugin model {folder.name}: {e}")
+        return True
+    if found is None:
+        return False
+    if folder.name in models:
+        logger.warning(
+            f"Duplicate model_id '{folder.name}' found at {folder}, "
+            f"keeping version from {models[folder.name].model_path}"
+        )
+        return True
+    models[folder.name] = DiscoveredModel(
+        model_id=folder.name,
+        model_path=str(folder),
+        model_type=found.model_type,
+        engine_type=plugins.ENGINE_TYPE,
+        estimated_size=found.estimated_bytes,
+    )
+    logger.info(
+        f"Discovered {found.model_type} model: {folder.name} "
+        f"({found.plugin.name} plugin, {folder})"
+    )
+    return True
+
+
 def model_display_name(
     model_id: str,
     model_path: str | Path | None,
@@ -2084,6 +2115,8 @@ def discover_models(
             _register_adapter(adapters, subdir, subdir.name)
         elif _register_gguf_folder(models, subdir, gguf_root):
             pass
+        elif _register_plugin_folder(models, subdir):
+            pass
         elif _is_model_dir(subdir):
             # Level 1: direct model folder
             _register_model(models, subdir, subdir.name)
@@ -2131,6 +2164,8 @@ def discover_models(
                     has_children = True
                     _register_adapter(adapters, child, child.name)
                 elif _register_gguf_folder(models, child, gguf_root):
+                    has_children = True
+                elif _register_plugin_folder(models, child):
                     has_children = True
                 elif _skip_splash_package(child):
                     has_children = True

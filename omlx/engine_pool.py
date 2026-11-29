@@ -96,6 +96,8 @@ from .prefill_helper.adapters import adapter_for_model as prefill_stage_adapter
 from .prefill_helper.lending import lending_note
 from .prefill_helper.manager import prepare as prepare_prefill_helper
 from .scheduler import SchedulerConfig
+from . import plugins
+from .plugins.worker_engine import WorkerEngine
 from .settings import get_settings as get_global_settings
 from .specprefill.draft import attach_specprefill_draft
 from .speculative.dflash import context_bytes_per_row, load_dflash_drafter
@@ -189,6 +191,8 @@ _MOE_OFFLOAD_PERCENTS = range(5, 96)
 # Cluster ranks load the text model through mlx-lm, so a VLM-classified
 # checkpoint is served text-only while its deployment is active.
 _CLUSTER_ENGINE_TYPES = frozenset({"batched", "vlm"})
+# Engines whose model runs in a server process of their own.
+_OWN_PROCESS_ENGINES = (SplashEngine, WorkerEngine)
 
 
 def _positive_int(value: object) -> int:
@@ -355,6 +359,7 @@ class EngineEntry:
         "audio_tts",
         "audio_sts",
         "decision",
+        *plugins.MODEL_TYPES,
     ]  # Model type
     engine_type: Literal[
         "batched",
@@ -366,6 +371,7 @@ class EngineEntry:
         "audio_tts",
         "audio_sts",
         "decision",
+        "plugin",
     ]  # Engine type to use
     estimated_size: int  # Pre-calculated from safetensors (bytes)
     text_only_size: int = 0  # Language-only estimate for VLM checkpoints (0 = n/a)
@@ -401,6 +407,7 @@ class EngineEntry:
         | STTEngine
         | STSEngine
         | TTSEngine
+        | WorkerEngine
         | None
     ) = None  # Loaded engine instance
     last_access: float = 0.0  # Latest load/acquire/release for LRU and TTL
@@ -458,7 +465,7 @@ class EnginePool:
         self._current_model_memory = 0
         # Splash engines between launch and load completion, which the memory
         # guard must count before entry.engine is set.
-        self._starting_external: dict[str, SplashEngine] = {}
+        self._starting_external: dict[str, SplashEngine | WorkerEngine] = {}
         # Scanned model roots, kept for org-qualified display/upload names.
         self._model_dirs: list[Path] = []
         # LoRA adapter folders found in the model roots, by adapter id.
@@ -624,6 +631,8 @@ class EnginePool:
 
         base = self._entry_resident_size(entry) if base_size is None else base_size
         if self._distributed_deployment_for_entry(entry) is not None:
+            return base
+        if entry.engine_type == plugins.ENGINE_TYPE:
             return base
         if self.external_engine_id(entry.model_id, runtime_settings):
             # Splash plans its own budget; none of the MLX reservations apply.
@@ -2019,7 +2028,7 @@ class EnginePool:
         source = entry.source_path
         if (
             model_path.exists()
-            and (model_path / "config.json").exists()
+            and ((model_path / "config.json").exists() or plugins.is_plugin_folder(model_path))
             and (source is None or Path(source).exists())
         ):
             return
@@ -2528,12 +2537,12 @@ class EnginePool:
         )
 
     def external_process_memory_bytes(self) -> int:
-        """Memory held by models that run in their own processes (Splash)."""
+        """Memory held by models that run in their own processes."""
         engines = [entry.engine for entry in list(self._entries.values())]
         engines += list(self._starting_external.values())
         total = 0
         for engine in engines:
-            if not isinstance(engine, SplashEngine):
+            if not isinstance(engine, _OWN_PROCESS_ENGINES):
                 continue
             try:
                 total += engine.process_memory_bytes()
@@ -3936,7 +3945,7 @@ class EnginePool:
         logger.info(f"Unloading model: {model_id} (immediate abort)")
         distributed = self._distributed_deployment_for_entry(entry) is not None
         # Splash, like cluster ranks, holds its memory in its own process.
-        external = distributed or isinstance(entry.engine, SplashEngine)
+        external = distributed or isinstance(entry.engine, _OWN_PROCESS_ENGINES)
         resident_size = self._entry_resident_size(entry)
         settle_size = (
             entry.runtime_settle_size
@@ -4217,7 +4226,7 @@ class EnginePool:
     @staticmethod
     async def _start_engine(engine) -> None:
         """Drain startup before stopping an engine whose acquisition was cancelled."""
-        if isinstance(engine, SplashEngine):
+        if isinstance(engine, _OWN_PROCESS_ENGINES):
             # Splash stops its subprocess when readiness is cancelled; do not
             # defer that cleanup until its startup timeout expires.
             await engine.start()
@@ -4483,6 +4492,13 @@ class EnginePool:
                         model_name=entry.model_path,
                         config_model_type=entry.config_model_type,
                     )
+                elif entry.engine_type == plugins.ENGINE_TYPE:
+                    settings = get_global_settings()
+                    engine = plugins.create_engine(
+                        model_id,
+                        Path(entry.model_path),
+                        settings.logging.get_log_dir(settings.base_path),
+                    )
                 else:
                     engine = BatchedEngine(
                         model_name=entry.model_path,
@@ -4492,7 +4508,7 @@ class EnginePool:
                         prefill_eviction_callback=prefill_eviction_callback,
                     )
 
-            if isinstance(engine, SplashEngine):
+            if isinstance(engine, _OWN_PROCESS_ENGINES):
                 self._starting_external[model_id] = engine
             early_helper = hasattr(
                 type(engine), "prefill_helper"
@@ -4502,7 +4518,7 @@ class EnginePool:
                 if isinstance(engine, SplashEngine):
                     await self._fit_splash_context(entry, model_settings, engine)
             except Exception as start_error:
-                if isinstance(engine, SplashEngine):
+                if isinstance(engine, _OWN_PROCESS_ENGINES):
                     await engine.stop()
                     raise
                 if hy4_engram_on_ssd:
@@ -4792,7 +4808,7 @@ class EnginePool:
 
             post_load_memory = max(mx.get_active_memory(), get_phys_footprint())
             observed_delta = max(0, post_load_memory - pre_load_memory)
-            if isinstance(engine, SplashEngine):
+            if isinstance(engine, _OWN_PROCESS_ENGINES):
                 # The weights live in the Splash process, not this one.
                 observed_delta = 0
             entry.actual_size = observed_delta or resident_size
@@ -4968,9 +4984,13 @@ class EnginePool:
             deployment = self._distributed_deployment_for_entry(e)
             actual_size = e.actual_size
             external_engine = None
-            if isinstance(e.engine, SplashEngine):
+            if isinstance(e.engine, _OWN_PROCESS_ENGINES):
                 # Report the live footprint of the Splash process group.
-                external_engine = "splash"
+                external_engine = (
+                    e.engine.plugin_name
+                    if isinstance(e.engine, WorkerEngine)
+                    else "splash"
+                )
                 actual_size = e.engine.process_memory_bytes() or actual_size
             models.append(
                 {

@@ -1492,6 +1492,10 @@ Example directory structure:
         help="What to diagnose. 'menubar' checks Tahoe ControlCenter visibility.",
     )
 
+    from .plugins.cli import add_parser as add_plugins_parser
+
+    add_plugins_parser(subparsers)
+
     # Cluster diagnostics and planning for the first implementation slice.
     cluster_parser = subparsers.add_parser(
         "cluster",
@@ -1652,6 +1656,10 @@ Example directory structure:
             sys.exit(diagnose_command(args))
         elif args.command == "cluster":
             sys.exit(cluster_command(args))
+        elif args.command == "plugins":
+            from .plugins.cli import command as plugins_command
+
+            sys.exit(plugins_command(args))
         else:
             parser.print_help()
             sys.exit(1)

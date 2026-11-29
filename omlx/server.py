@@ -226,6 +226,7 @@ from .engine.vlm import MINIMAX_M3_MODEL_TYPES
 from .engine.embedding import EmbeddingEngine
 from .engine.reranker import RerankerEngine
 from .engine.decision import DecisionEngine
+from .plugins.worker_engine import WorkerEngine
 from .engine_pool import (
     CLAUDE_DESKTOP_TIER_FAMILY,
     EnginePool,
@@ -281,6 +282,7 @@ class EngineType(Enum):
     EMBEDDING = "embedding"
     RERANKER = "reranker"
     DECISION = "decision"
+    PLUGIN = "plugin"
 
 
 @dataclass
@@ -849,6 +851,11 @@ try:
     del _
 except ImportError:
     pass
+
+# Include plugin routes (image, video and audio models served by plugin workers)
+from .plugins.routes import router as plugin_router
+
+app.include_router(plugin_router, dependencies=[Depends(verify_inference_api_key)])
 
 # Include admin routes
 from .admin.auth import _RedirectToLogin, require_admin, set_web_ui_enabled
@@ -1621,6 +1628,12 @@ async def get_engine(
                     detail=f"Model '{model_id}' is not a reranker model. "
                     f"Use a SequenceClassification model for reranking.",
                 )
+        elif engine_type == EngineType.PLUGIN:
+            if not isinstance(engine, WorkerEngine):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Model '{model_id}' is not served by a plugin.",
+                )
         elif engine_type == EngineType.DECISION:
             if not isinstance(engine, DecisionEngine):
                 raise HTTPException(
@@ -1681,6 +1694,10 @@ def _suggest_endpoint_for_engine(engine: object) -> str:
         return "Use /v1/rerank for reranker models."
     if isinstance(engine, DecisionEngine):
         return "Use /v1/systemone for decision models."
+    if isinstance(engine, WorkerEngine):
+        from .plugins.routes import route_for
+
+        return f"Use {route_for(engine.model_type)} for {engine.model_type} models."
     return "Use the model's dedicated endpoint (see /v1/models)."
 
 

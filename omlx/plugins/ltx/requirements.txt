@@ -1,0 +1,6 @@
+# LTX-2.x on MLX through dgrauet/ltx-2-mlx (MIT; no PyPI release), pinned to a tested commit
+ltx-core-mlx @ git+https://github.com/dgrauet/ltx-2-mlx.git@6a25c29131bb#subdirectory=packages/ltx-core-mlx
+ltx-pipelines-mlx @ git+https://github.com/dgrauet/ltx-2-mlx.git@6a25c29131bb#subdirectory=packages/ltx-pipelines-mlx
+pillow>=10
+fastapi>=0.115
+uvicorn>=0.32

@@ -1,0 +1,9 @@
+torch>=2.5
+torchvision  # Qwen2VLProcessor (the text encoder's image processor) needs it
+diffusers>=0.37  # QwenImageLayeredPipeline
+transformers>=4.57  # Qwen2.5-VL text encoder and processor
+sdnq  # loads the SDNQ builds (Disty0/Qwen-Image-Layered-SDNQ-uint4-svd-r32)
+accelerate>=1.2
+pillow>=10
+fastapi>=0.115
+uvicorn>=0.32

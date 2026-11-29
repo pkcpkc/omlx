@@ -40,7 +40,7 @@ from pydantic import (
     model_validator,
 )
 
-from .. import gguf
+from .. import gguf, plugins
 from .._version import __version__ as _omlx_version
 from ..api.markitdown import MARKITDOWN_MODEL_ID, markitdown_model_visible
 from ..api.openai_models import _coerce_tool_call_arguments
@@ -8640,7 +8640,7 @@ async def list_hf_models(is_admin: bool = Depends(require_admin)):
                 gguf_folders.append((subdir, subdir.name, "local"))
             elif is_adapter_dir(subdir):
                 _add_adapter(subdir, subdir.name)
-            elif (subdir / "config.json").exists():
+            elif (subdir / "config.json").exists() or plugins.is_plugin_folder(subdir):
                 # Level 1: direct model folder
                 _add_model(subdir, subdir.name)
             else:
@@ -8678,7 +8678,9 @@ async def list_hf_models(is_admin: bool = Depends(require_admin)):
                         _add_adapter(
                             child, child.name, repo_id=f"{subdir.name}/{child.name}"
                         )
-                    elif (child / "config.json").exists():
+                    elif (child / "config.json").exists() or plugins.is_plugin_folder(
+                        child
+                    ):
                         _add_model(
                             child, child.name, repo_id=f"{subdir.name}/{child.name}"
                         )
