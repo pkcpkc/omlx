@@ -92,7 +92,7 @@ A plugin is a folder in `omlx/plugins/`, registered in `omlx/plugins/__init__.py
 - **`plugin.py`**: a `Plugin` subclass with `name`, `model_types`, `python`, `torch` (PyTorch MPS), and `detect(folder)`, which returns `Detected(model_type, estimated_bytes, options)` for a folder it serves, else None. It must be cheap: discovery asks every plugin about every folder.
 - **`worker.py`**: started as `python worker.py --port N --model-dir FOLDER [--option …]`. It loads the model, then serves it with `omlx_worker.py`'s `/health` and `/v1/cancel` plus its job route. It runs in the plugin's venv and never imports oMLX.
 - **`requirements.txt`**, pinned where a library has no release; **`README.md`**.
-- Tools such as `mflux/export.py` run in the plugin's venv with `omlx plugins run <plugin> <tool>`.
+- Tools such as `mflux/export.py` and `mmaudio/download.py` run in the plugin's venv with `omlx plugins run <plugin> <tool>`.
 
 A new model type also needs its route in `JOB_ROUTES` (`omlx/plugins/routes.py`). Test with a fake worker as in `tests/test_plugins.py`.
 
