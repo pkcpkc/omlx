@@ -60,7 +60,17 @@ def install(plugin: Plugin, *, echo: Callable[[str], None] = print) -> Path:
     if not python.exists():
         echo(f"{plugin.name}: creating {venv} (Python {plugin.python})")
         subprocess.run(
-            [uv, "venv", "--quiet", "--python", plugin.python, str(venv)], check=True
+            # uv's own Pythons: a Homebrew Python can be autoremoved under a venv
+            [
+                uv,
+                "venv",
+                "--quiet",
+                "--managed-python",
+                "--python",
+                plugin.python,
+                str(venv),
+            ],
+            check=True,
         )
     echo(f"{plugin.name}: installing {plugin.requirements.name} (can take minutes)")
     subprocess.run(
