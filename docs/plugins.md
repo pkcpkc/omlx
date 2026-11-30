@@ -64,7 +64,9 @@ curl -s -X POST -H "Authorization: Bearer $KEY" localhost:8000/v1/jobs/j1/cancel
 
 ## Memory
 
-oMLX admits and evicts a plugin model by its estimate: at first the plugin's formula over the weight sizes, calibrated on a measured model. While jobs run, oMLX samples the worker tree's footprint and keeps the highest per model folder in `~/.omlx/plugins/peaks.json`. From the next discovery on, that peak plus 10% replaces the formula, so no memory value has to be maintained by hand. Jobs of different sizes peak differently (frames, resolution), so the stored value only grows.
+oMLX admits and evicts a plugin model by its estimate: at first the plugin's formula over the weight sizes, calibrated on a measured model. While jobs run, oMLX samples the worker tree's footprint and keeps the highest per model folder in `~/.omlx/plugins/peaks.json`. When a job beats the stored peak, that peak plus 10% replaces the model's size at once, so no memory value has to be maintained by hand. Jobs of different sizes peak differently (frames, resolution), so the stored value only grows.
+
+`GET /v1/models/status` gives each model's size (`estimated_size`) and what it rests on (`size_source`): `measured` (a job's peak), `configured` (`memory_gb`), `estimate` (the formula, no job yet) or, for the other models, `weights`; and the memory ceiling (`final_ceiling`). A client that runs jobs side by side can count on the measured sizes and run a model still at `estimate` alone.
 
 ## `omlx-engine.toml`
 

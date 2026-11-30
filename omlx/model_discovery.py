@@ -39,6 +39,7 @@ EngineType = Literal[
     "batched", "vlm", "embedding", "reranker", "audio_stt", "audio_tts", "audio_sts", "decision", "plugin"
 ]
 DecisionKind = Literal["clef", "openjev", "d3", "d1"]
+SizeSource = Literal["weights"] | plugins.SizeSource
 
 # Known VLM (Vision-Language Model) types from mlx-vlm
 VLM_MODEL_TYPES = {
@@ -450,6 +451,7 @@ class DiscoveredModel:
     is_helper: bool = False  # Speculative-decoding drafter (dFlash/Assistant/MTP)
     model_format: str | None = None  # "gguf": served by an external engine only
     source_path: str | None = None  # The GGUF file a generated folder links to
+    size_source: SizeSource = "weights"  # Plugin models: plugins.SizeSource
 
 
 @dataclass(frozen=True)
@@ -1980,6 +1982,7 @@ def _register_plugin_folder(models: dict[str, DiscoveredModel], folder: Path) ->
         model_type=found.model_type,
         engine_type=plugins.ENGINE_TYPE,
         estimated_size=found.estimated_bytes,
+        size_source=found.size_source,
     )
     logger.info(
         f"Discovered {found.model_type} model: {folder.name} "

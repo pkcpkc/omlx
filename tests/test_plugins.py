@@ -234,7 +234,7 @@ class TestDetection:
         assert home.record_peak(tmp_path, 2 * GIB) is True
         assert home.record_peak(tmp_path, GIB) is False
         found = plugins.detect(tmp_path)
-        assert found.measured is True
+        assert found.size_source == "measured"
         assert found.estimated_bytes == int(2 * GIB * home.PEAK_HEADROOM)
 
     def test_option_flags(self):
@@ -348,7 +348,7 @@ class TestEngine:
         _write(tmp_path / "m" / "config.json", {"model_type": "sam3"})
         _sized(tmp_path / "m" / "model.safetensors", 10)
         with pytest.raises(RuntimeError, match="omlx plugins install sam"):
-            plugins.create_engine("m", tmp_path / "m", tmp_path / "logs")
+            plugins.create_engine("m", tmp_path / "m", tmp_path / "logs", print)
 
 
 class TestPool:
@@ -370,6 +370,26 @@ class TestPool:
         assert not _group_alive(group)
         assert pool.current_model_memory == 0
         assert (tmp_path / "logs" / "seg.log").is_file()
+
+    async def test_a_new_peak_resizes_the_loaded_model(self, tmp_path, fake_plugin):
+        folder = _fake_model(tmp_path / "models", "seg", gb=1)
+        pool = _pool(tmp_path / "models")
+        engine = await pool.get_engine("seg")
+        assert pool.get_status()["models"][0]["size_source"] == "estimate"
+
+        await engine.forward(
+            "POST",
+            "/v1/images/segmentations",
+            headers={"Content-Type": "application/json"},
+            body=b'{"prompt": "cat"}',
+        )
+
+        size = int(home.measured_peak(folder) * home.PEAK_HEADROOM)
+        status = pool.get_status()["models"][0]
+        assert (status["size_source"], status["estimated_size"]) == ("measured", size)
+        assert pool.current_model_memory == size
+        assert await pool.request_unload("seg") is True
+        assert pool.current_model_memory == 0
 
     async def test_loading_evicts_the_least_recent(self, tmp_path, fake_plugin):
         _fake_model(tmp_path / "models", "render", gb=2)

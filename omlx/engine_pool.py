@@ -70,6 +70,7 @@ from .exceptions import (
 from .lora_adapters import adapter_info
 from .model_discovery import (
     VLM_NATIVE_TEXT_MODEL_TYPES,
+    SizeSource,
     detect_model_type,
     format_size,
     is_realtime_stt_model,
@@ -399,6 +400,7 @@ class EngineEntry:
     is_helper: bool = False  # Speculative-decoding drafter (dFlash/Assistant/MTP)
     model_format: str | None = None  # "gguf": served by an external engine only
     source_path: str | None = None  # The GGUF file a generated folder links to
+    size_source: SizeSource = "weights"  # What estimated_size rests on
     engine: (
         BaseEngine
         | EmbeddingEngine
@@ -613,6 +615,15 @@ class EnginePool:
             if assignment is not None
             else entry.estimated_size
         )
+
+    def _plugin_measured(self, entry: EngineEntry, size: int) -> None:
+        """A job of a plugin model peaked higher: count it at ``size`` from now on."""
+        if entry.engine is not None:
+            self._current_model_memory += size - self._entry_resident_size(entry)
+            entry.runtime_estimated_size = size
+            entry.runtime_settle_size = size
+        entry.estimated_size = size
+        entry.size_source = "measured"
 
     def _entry_runtime_resident_size(
         self,
@@ -1680,6 +1691,7 @@ class EnginePool:
                     is_helper=getattr(info, "is_helper", False),
                     model_format=getattr(info, "model_format", None),
                     source_path=getattr(info, "source_path", None),
+                    size_source=info.size_source,
                     is_pinned=model_id in pinned_set,
                 )
 
@@ -4498,6 +4510,7 @@ class EnginePool:
                         model_id,
                         Path(entry.model_path),
                         settings.logging.get_log_dir(settings.base_path),
+                        lambda size, e=entry: self._plugin_measured(e, size),
                     )
                 else:
                     engine = BatchedEngine(
@@ -5001,6 +5014,7 @@ class EnginePool:
                     "loading_started_at": e.loading_started_at,
                     "estimated_size": e.estimated_size,
                     "resident_estimated_size": self._entry_resident_size(e),
+                    "size_source": e.size_source,
                     "distributed": deployment is not None,
                     "cluster": (
                         self._cluster_status_payload(deployment)

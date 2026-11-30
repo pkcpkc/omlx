@@ -15,8 +15,10 @@ from the folder again when it loads.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from .base import GIB, Detected, Options, Plugin, read_override
 from .home import PEAK_HEADROOM, measured_peak, record_peak
@@ -44,6 +46,10 @@ MODEL_TYPES: tuple[str, ...] = tuple(
 )
 
 
+SizeSource = Literal["measured", "configured", "estimate"]
+"""Where a plugin model's size comes from: a job's peak, ``memory_gb``, or the plugin's formula."""
+
+
 @dataclass(frozen=True)
 class PluginModel:
     """A model folder and the plugin that serves it."""
@@ -54,7 +60,7 @@ class PluginModel:
     estimated_bytes: int
     """The measured peak plus headroom once the model has run, else the plugin's estimate."""
     options: Options
-    measured: bool
+    size_source: SizeSource
 
 
 def detect(folder: Path) -> PluginModel | None:
@@ -81,12 +87,12 @@ def detect(folder: Path) -> PluginModel | None:
     options = {**found.options, **(override.options if override else {})}
     peak = measured_peak(folder)
     if override is not None and override.memory_bytes is not None:
-        estimate, measured = override.memory_bytes, False
+        estimate, source = override.memory_bytes, "configured"
     elif peak:
-        estimate, measured = int(peak * PEAK_HEADROOM), True
+        estimate, source = int(peak * PEAK_HEADROOM), "measured"
     else:
-        estimate, measured = found.estimated_bytes, False
-    return PluginModel(plugin, folder, found.model_type, estimate, options, measured)
+        estimate, source = found.estimated_bytes, "estimate"
+    return PluginModel(plugin, folder, found.model_type, estimate, options, source)
 
 
 def is_plugin_folder(folder: Path) -> bool:
@@ -96,8 +102,14 @@ def is_plugin_folder(folder: Path) -> bool:
         return False
 
 
-def create_engine(model_id: str, folder: Path, log_dir: Path):
-    """The engine of the plugin model in ``folder``, not started yet."""
+def create_engine(
+    model_id: str, folder: Path, log_dir: Path, on_measured: Callable[[int], None]
+):
+    """The engine of the plugin model in ``folder``, not started yet.
+
+    ``on_measured`` gets the model's new size when a job beats its stored peak,
+    unless ``memory_gb`` sets the size.
+    """
     from . import venv
     from .worker_engine import WorkerEngine
 
@@ -116,8 +128,13 @@ def create_engine(model_id: str, folder: Path, log_dir: Path):
         model_type=model.model_type,
         spec=spec,
         log_dir=log_dir,
-        on_peak=lambda peak: record_peak(folder, peak),
+        on_peak=lambda peak: _peaked(model, peak, on_measured),
     )
+
+
+def _peaked(model: PluginModel, peak: int, on_measured: Callable[[int], None]) -> None:
+    if record_peak(model.folder, peak) and model.size_source != "configured":
+        on_measured(int(peak * PEAK_HEADROOM))
 
 
 def describe() -> list[dict]:
@@ -143,6 +160,7 @@ __all__ = [
     "MODEL_TYPES",
     "PLUGINS",
     "PluginModel",
+    "SizeSource",
     "create_engine",
     "describe",
     "detect",
