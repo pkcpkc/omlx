@@ -18,7 +18,7 @@ def estimate_bytes(weights: int) -> int:
 class SamPlugin(Plugin):
     name = "sam"
     description = (
-        "Text-prompted instance segmentation with SAM 3 (transformers, PyTorch MPS)"
+        "Instance segmentation with SAM 3, by name or everything (transformers, PyTorch MPS)"
     )
     model_types = ("image_segment",)
     python = "3.12"
